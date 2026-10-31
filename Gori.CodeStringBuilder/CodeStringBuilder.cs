@@ -10,8 +10,6 @@ namespace Gori.CodeStringBuilder;
 /// </summary>
 public class CodeStringBuilder
 {
-    private const int MaxRecursionDepth = 10;
-
     /// <summary>
     /// If this char is seen at end of a line it will increase the indent depth, including for this line.
     /// </summary>
@@ -74,6 +72,8 @@ public class CodeStringBuilder
     /// </summary>
     public const char Decrease = IndentDecreasePre;
 
+    private const int MaxRecursionDepth = 10;
+
     private readonly StringBuilder stringBuilder = new();
     private bool pendingBlankLine;
     private bool lastLineWasBlank;
@@ -88,6 +88,11 @@ public class CodeStringBuilder
     /// Gets how to apply indents by default. Can be overridden using <see cref="WriteLine(string?, IndentControl)"/> if required.
     /// </summary>
     public IndentControl IndentControl { get; init; } = IndentControl.Auto;
+
+    /// <summary>
+    /// Gets a value indicating whether WriteLine suppresses a single terminating newline to prevent duplicate newlines.
+    /// </summary>
+    public bool SuppressTerminatingNewline { get; init; } = true;
 
     /// <summary>
     /// Gets default variables to use when adding string with variables.
@@ -234,6 +239,32 @@ public class CodeStringBuilder
     }
 
     /// <summary>
+    /// Writes a snapshot of another builder using this builder's normal writing rules,
+    /// while suppressing the snapshots terminating newline.
+    /// </summary>
+    /// <param name="builder">Builder whose content and pending blank-line request are copied.</param>
+    /// <returns>This instance to allow chaining.</returns>
+    /// <remarks>
+    /// Explicit blank lines are preserved. A pending blank-line request is transferred after writing
+    /// and is resolved by subsequent writes as usual. An empty builder writes no text but can still
+    /// transfer a pending blank-line request. The source is not modified or retained for later updates.
+    /// </remarks>
+    public CodeStringBuilder Write(CodeStringBuilder builder)
+    {
+        string text = builder.ToString();
+        bool sourcePendingBlankLine = builder.pendingBlankLine;
+
+        if (text.Length > 0)
+        {
+            _ = WriteLineCore(text, null, IndentControl, suppressTerminatingNewline: true);
+        }
+
+        pendingBlankLine |= sourcePendingBlankLine;
+
+        return this;
+    }
+
+    /// <summary>
     /// Write blank line.
     /// </summary>
     /// <returns>This instance to allow chaining.</returns>
@@ -368,17 +399,6 @@ public class CodeStringBuilder
     public CodeStringBuilder WriteLine(string? text, IndentControl indentControl)
      => WriteLine(text, null, indentControl);
 
-    private string ReplaceVariables(string input, IReadOnlyDictionary<string, string>? variables, int depth = 0)
-        => depth > MaxRecursionDepth || variableRegex is null || (DefaultVariables is null && variables is null)
-            ? input
-            : variableRegex.Replace(input, match =>
-            {
-                string varName = match.Groups["name"].Value;
-                return variables is not null && variables.TryGetValue(varName, out string? replacement) ? ReplaceVariables(replacement, variables, ++depth)
-                     : DefaultVariables is not null && DefaultVariables.TryGetValue(varName, out replacement) ? ReplaceVariables(replacement, variables, ++depth)
-                     : match.Value;
-            });
-
     /// <summary>
     /// Write line(s).
     /// </summary>
@@ -393,279 +413,7 @@ public class CodeStringBuilder
     /// <param name="indentControl">Controls how indentation is applied. Overrides the instance default for this call.</param>
     /// <returns>This instance to allow chaining.</returns>
     public CodeStringBuilder WriteLine(string? text, IReadOnlyDictionary<string, string>? variables, IndentControl indentControl)
-    {
-        if (text is null || text.Length == 0)
-        {
-            pendingBlankLine = false;
-            lastLineWasBlank = true;
-            _ = stringBuilder.AppendLine();
-            return this;
-        }
-
-        text = ReplaceVariables(text, variables);
-
-        switch (indentControl)
-        {
-            case IndentControl.BlankLineOnly:
-                if (FirstLineIsWhitespace(text))
-                {
-                    pendingBlankLine = false;
-                }
-                else
-                {
-                    DoPendingBlankLine();
-                }
-
-                _ = stringBuilder.AppendLine(text);
-                lastLineWasBlank = LineStartsOnlyWithWhitespace(text, text.Length - 1);
-                break;
-
-            case IndentControl.Auto:
-            {
-                string[] lines = text.Split(["\r\n", "\n"], StringSplitOptions.None);
-
-                // Process control chars on the last line only, updating it in-place.
-                // For single-line: bracket detection applies (processBrackets=true).
-                // For multi-line: brackets are skipped; ForceIndentOn is handled separately.
-                // We detect which path first, then run processControlChars accordingly.
-
-                // See if multiple non-blank lines and note first non-blank line
-                int firstContentLine = -1;
-                bool hasMultipleLines = false;
-                for (int i = 0; i < lines.Length; i++)
-                {
-                    if (!string.IsNullOrWhiteSpace(lines[i]))
-                    {
-                        if (firstContentLine == -1)
-                        {
-                            firstContentLine = i;
-                            continue;
-                        }
-
-                        hasMultipleLines = true;
-                        break;
-                    }
-                }
-
-                // Run processControlChars on the last line, updating it in-place.
-                int lastIdx = lines.Length - 1;
-                ReadOnlySpan<char> lastLineSpan = ProcessControlChars(
-                    lines[lastIdx],
-                    out int postWriteChange,
-                    out bool triggeredOff,
-                    out bool triggeredBlankPost,
-                    processBrackets: !hasMultipleLines);
-
-                if (lastLineSpan.Length != lines[lastIdx].Length)
-                {
-                    lines[lastIdx] = lastLineSpan.ToString();
-                }
-
-                if (!hasMultipleLines)
-                {
-                    // ── Single non-blank line: bracket detection ──
-                    if (pendingBlankLine && firstContentLine == 0)
-                    {
-                        ReadOnlySpan<char> firstLine = lines[0];
-                        bool lineWillTriggerOff = ForceIndentOff != '\0'
-                            && firstLine[^1] == ForceIndentOff
-                            && LineStartsOnlyWithWhitespace(firstLine, firstLine.Length - 2);
-
-                        if (!lineWillTriggerOff)
-                        {
-                            DoPendingBlankLine();
-                        }
-                    }
-
-                    foreach (string line in lines)
-                    {
-                        if (string.IsNullOrWhiteSpace(line))
-                        {
-                            pendingBlankLine = false;
-                            lastLineWasBlank = true;
-                            _ = stringBuilder.AppendLine();
-                            continue;
-                        }
-
-                        if (line[0] == NoIndentChar && NoIndentChar != '\0')
-                        {
-                            lastLineWasBlank = false;
-                            _ = stringBuilder.AppendLine(line);
-                            continue;
-                        }
-
-                        lastLineWasBlank = false;
-                        _ = stringBuilder.Append(CurrentIndent)
-                                          .AppendLine(line);
-                    }
-
-                    DoPostWriteChanges(postWriteChange, triggeredOff, triggeredBlankPost);
-                }
-                else
-                {
-                    // ── Multi-line: delta-based indent tracking, no bracket detection ──
-
-                    // Base indent: first eligible (non-blank, non-NoIndentChar) line.
-                    int baseIndents = 0;
-                    foreach (string l in lines)
-                    {
-                        if (!string.IsNullOrWhiteSpace(l) && !(NoIndentChar != '\0' && l[0] == NoIndentChar))
-                        {
-                            baseIndents = CountIndents(l);
-                            break;
-                        }
-                    }
-
-                    // Last eligible line indent for delta calculation.
-                    int lastLineIndents = baseIndents;
-                    string lastEligibleLine = string.Empty;
-                    for (int i = lines.Length - 1; i >= 0; i--)
-                    {
-                        string l = lines[i];
-                        if (!string.IsNullOrWhiteSpace(l) && !(NoIndentChar != '\0' && l[0] == NoIndentChar))
-                        {
-                            lastLineIndents = CountIndents(l);
-                            lastEligibleLine = l;
-                            break;
-                        }
-                    }
-
-                    // If the last eligible line ends with ForceIndentOn (standalone),
-                    // queue an extra post-write increment — processBrackets=false means
-                    // processControlChars never sees it.
-                    bool lastLineTriggersOn = ForceIndentOn != '\0'
-                            && lastEligibleLine.Length > 0
-                            && lastEligibleLine[^1] == ForceIndentOn
-                            && LineStartsOnlyWithWhitespace(lastEligibleLine, lastEligibleLine.Length - 2);
-
-                    // Similarly detect ForceIndentOff on the last eligible line so
-                    // ForceBlankLineAfterOff is honoured even with processBrackets=false.
-                    bool lastLineTriggersOff = ForceIndentOff != '\0'
-                            && lastEligibleLine.Length > 0
-                            && lastEligibleLine[^1] == ForceIndentOff
-                            && LineStartsOnlyWithWhitespace(lastEligibleLine, lastEligibleLine.Length - 2);
-
-                    if (baseIndents > 0)
-                    {
-                        if (baseIndents > Indents)
-                        {
-                            throw new ArgumentException($"Indents ({baseIndents}) on first line exceed current indent depth");
-                        }
-
-                        Indents -= baseIndents;
-                    }
-
-                    if (pendingBlankLine)
-                    {
-                        ReadOnlySpan<char> firstLine = lines[0];
-                        if (!firstLine.IsWhiteSpace())
-                        {
-                            DoPendingBlankLine();
-                        }
-                    }
-
-                    foreach (string line in lines)
-                    {
-                        if (string.IsNullOrWhiteSpace(line))
-                        {
-                            pendingBlankLine = false;
-                            lastLineWasBlank = true;
-                            _ = stringBuilder.AppendLine();
-                            continue;
-                        }
-
-                        if (line.Length > 0 && line[0] == NoIndentChar && NoIndentChar != '\0')
-                        {
-                            lastLineWasBlank = false;
-                            _ = stringBuilder.AppendLine(line);
-                            continue;
-                        }
-
-                        // Output indent = current level adjusted by the line's offset from base.
-                        lastLineWasBlank = false;
-                        _ = stringBuilder.Append(CurrentIndent)
-                                          .AppendLine(line);
-                    }
-
-                    DoPostWriteChanges(postWriteChange + lastLineIndents + (lastLineTriggersOn ? 1 : 0), lastLineTriggersOff, triggeredBlankPost);
-                }
-
-                break;
-            }
-
-            case IndentControl.FullAuto:
-            {
-                string[] lines = text.Split(["\r\n", "\n"], StringSplitOptions.None);
-
-                foreach (string rawLine in lines)
-                {
-                    // FullAuto so trim any white space from start of line
-                    // we will add indents back in as needed
-                    string line = rawLine.TrimStart();
-
-                    if (line.Length == 0)
-                    {
-                        pendingBlankLine = false;
-                        lastLineWasBlank = true;
-                        _ = stringBuilder.AppendLine();
-                        continue;
-                    }
-
-                    // Process control chars at end of line; returns the span of content to actually write.
-                    // A line whose only content was stripped control chars is treated as blank.
-                    ReadOnlySpan<char> effectiveSpan = ProcessControlChars(line, out int postWriteChange, out bool lineTriggeredOff, out bool lineTriggeredBlankPost);
-
-                    if (effectiveSpan.IsEmpty)
-                    {
-                        pendingBlankLine = false;
-                        lastLineWasBlank = true;
-                        _ = stringBuilder.AppendLine();
-
-                        if (postWriteChange != 0)
-                        {
-                            Indents += postWriteChange;
-                        }
-
-                        continue;
-                    }
-
-                    // NoIndentChar lines are written without indentation.
-                    // Control chars are still processed above before this check.
-                    if (effectiveSpan[0] == NoIndentChar && NoIndentChar != '\0')
-                    {
-                        DoPendingBlankLine();
-                        lastLineWasBlank = false;
-                        string noIndentLine = effectiveSpan.Length == line.Length ? line : effectiveSpan.ToString();
-                        _ = stringBuilder.AppendLine(noIndentLine);
-                        DoPostWriteChanges(postWriteChange, lineTriggeredOff, lineTriggeredBlankPost);
-                        continue;
-                    }
-
-                    if (!lineTriggeredOff)
-                    {
-                        DoPendingBlankLine();
-                    }
-
-                    lastLineWasBlank = false;
-                    string effectiveLine = effectiveSpan.Length == line.Length ? line : effectiveSpan.ToString();
-                    _ = stringBuilder.Append(CurrentIndent)
-                                      .AppendLine(effectiveLine);
-
-                    DoPostWriteChanges(postWriteChange, lineTriggeredOff, lineTriggeredBlankPost);
-                }
-
-                break;
-            }
-
-            case IndentControl.None:
-            default:
-                _ = stringBuilder.AppendLine(text);
-                lastLineWasBlank = LineStartsOnlyWithWhitespace(text, text.Length - 1);
-                break;
-        }
-
-        return this;
-    }
+        => WriteLineCore(text, variables, indentControl, SuppressTerminatingNewline);
 
     /// <summary>
     /// This checks if only whitespace exist starting at x for the line x is on.
@@ -723,6 +471,291 @@ public class CodeStringBuilder
         // Reached end without a newline and without a non-whitespace char
         return true;
     }
+
+    private static bool IsStandaloneCharacter(ReadOnlySpan<char> line, char character)
+        => character != '\0' && !line.IsEmpty && line[^1] == character
+            && LineStartsOnlyWithWhitespace(line, line.Length - 2);
+
+    /// <summary>
+    /// Applies variable replacement and optional newline suppression before normal line processing.
+    /// </summary>
+    private CodeStringBuilder WriteLineCore(string? text, IReadOnlyDictionary<string, string>? variables, IndentControl indentControl, bool suppressTerminatingNewline)
+    {
+        if (text is null || text.Length == 0)
+        {
+            AppendBlankLine();
+            return this;
+        }
+
+        text = ReplaceVariables(text, variables);
+
+        if (suppressTerminatingNewline && text.Length > 0 && text[^1] == '\n')
+        {
+            int newlineLength = text.Length > 1 && text[^2] == '\r' ? 2 : 1;
+            text = text[..^newlineLength];
+        }
+
+        switch (indentControl)
+        {
+            case IndentControl.BlankLineOnly:
+                WriteBlankLineOnly(text);
+                break;
+
+            case IndentControl.Auto:
+                WriteAuto(text);
+                break;
+
+            case IndentControl.FullAuto:
+                WriteFullAuto(text);
+                break;
+
+            case IndentControl.None:
+            default:
+                WriteUnformatted(text);
+                break;
+        }
+
+        return this;
+    }
+
+    /// <summary>
+    /// Run when IndentControl is <see cref="IndentControl.BlankLineOnly" />.
+    /// </summary>
+    private void WriteBlankLineOnly(string text)
+    {
+        if (FirstLineIsWhitespace(text))
+        {
+            pendingBlankLine = false;
+        }
+        else
+        {
+            DoPendingBlankLine();
+        }
+
+        WriteUnformatted(text);
+    }
+
+    /// <summary>
+    /// Run when IndentControl is <see cref="IndentControl.None" /> or otherwise just need to
+    /// write text exactly as given, while still checking if last line was blank.
+    /// </summary>
+    private void WriteUnformatted(string text)
+    {
+        _ = stringBuilder.AppendLine(text);
+        lastLineWasBlank = LineStartsOnlyWithWhitespace(text, text.Length - 1);
+    }
+
+    /// <summary>
+    /// Run when IndentControl is <see cref="IndentControl.Auto" />.
+    /// </summary>
+    private void WriteAuto(string text)
+    {
+        string[] lines = text.Split(["\r\n", "\n"], StringSplitOptions.None);
+        int firstContentLine = -1;
+
+        // Check if there are multiple non-blank lines, which affects how we handle indentation and control chars.
+        bool hasMultipleLines = false;
+        for (int i = 0; i < lines.Length; i++)
+        {
+            if (!string.IsNullOrWhiteSpace(lines[i]))
+            {
+                if (firstContentLine == -1)
+                {
+                    firstContentLine = i;
+                    continue;
+                }
+
+                hasMultipleLines = true;
+                break;
+            }
+        }
+
+        // Multi-line Auto derives bracket changes from relative indentation instead.
+        int lastIdx = lines.Length - 1;
+        ReadOnlySpan<char> lastLineSpan = ProcessControlChars(
+            lines[lastIdx],
+            out int postWriteChange,
+            out bool triggeredOff,
+            out bool triggeredBlankPost,
+            processBrackets: !hasMultipleLines);
+
+        // If the last line was modified by control char processing, update the array with the modified string.
+        if (lastLineSpan.Length != lines[lastIdx].Length)
+        {
+            lines[lastIdx] = lastLineSpan.ToString();
+        }
+
+        if (hasMultipleLines)
+        {
+            WriteAutoMultipleContentLines(lines, postWriteChange, triggeredBlankPost);
+        }
+        else
+        {
+            WriteAutoSingleContentLine(lines, firstContentLine, postWriteChange, triggeredOff, triggeredBlankPost);
+        }
+    }
+
+    /// <summary>
+    /// Performs auto write when only a single non-blank line is being written.
+    /// </summary>
+    private void WriteAutoSingleContentLine(string[] lines, int firstContentLine, int postWriteChange, bool triggeredOff, bool triggeredBlankPost)
+    {
+        if (pendingBlankLine && firstContentLine == 0 && !IsStandaloneCharacter(lines[0], ForceIndentOff))
+        {
+            DoPendingBlankLine();
+        }
+
+        foreach (string line in lines)
+        {
+            AppendFormattedLine(line);
+        }
+
+        DoPostWriteChanges(postWriteChange, triggeredOff, triggeredBlankPost);
+    }
+
+    /// <summary>
+    /// Writes an already-formatted snippet and tracks the indent difference between its eligible endpoints.
+    /// </summary>
+    private void WriteAutoMultipleContentLines(string[] lines, int postWriteChange, bool triggeredBlankPost)
+    {
+        int baseIndents = 0;
+
+        // Find the first non-blank line that doesn't start with NoIndentChar to determine the base indentation level.
+        foreach (string line in lines)
+        {
+            if (!string.IsNullOrWhiteSpace(line) && !StartsWithNoIndentChar(line))
+            {
+                baseIndents = CountIndents(line);
+                break;
+            }
+        }
+
+        int lastLineIndents = baseIndents;
+        string lastEligibleLine = string.Empty;
+
+        // Find the last non-blank line that doesn't start with NoIndentChar to determine the last eligible line's indentation level.
+        for (int i = lines.Length - 1; i >= 0; i--)
+        {
+            string line = lines[i];
+            if (!string.IsNullOrWhiteSpace(line) && !StartsWithNoIndentChar(line))
+            {
+                lastLineIndents = CountIndents(line);
+                lastEligibleLine = line;
+                break;
+            }
+        }
+
+        bool lastLineTriggersOn = IsStandaloneCharacter(lastEligibleLine, ForceIndentOn);
+        bool lastLineTriggersOff = IsStandaloneCharacter(lastEligibleLine, ForceIndentOff);
+
+        if (baseIndents > 0)
+        {
+            if (baseIndents > Indents)
+            {
+                throw new ArgumentException($"Indents ({baseIndents}) on first line exceed current indent depth");
+            }
+
+            Indents -= baseIndents;
+        }
+
+        if (pendingBlankLine)
+        {
+            ReadOnlySpan<char> firstLine = lines[0];
+            if (!firstLine.IsWhiteSpace())
+            {
+                DoPendingBlankLine();
+            }
+        }
+
+        foreach (string line in lines)
+        {
+            AppendFormattedLine(line);
+        }
+
+        DoPostWriteChanges(postWriteChange + lastLineIndents + (lastLineTriggersOn ? 1 : 0), lastLineTriggersOff, triggeredBlankPost);
+    }
+
+    /// <summary>
+    /// Rebuilds indentation and applies control and pending-blank changes independently for each line.
+    /// </summary>
+    private void WriteFullAuto(string text)
+    {
+        string[] lines = text.Split(["\r\n", "\n"], StringSplitOptions.None);
+        foreach (string rawLine in lines)
+        {
+            string line = rawLine.TrimStart();
+            if (line.Length == 0)
+            {
+                AppendBlankLine();
+                continue;
+            }
+
+            ReadOnlySpan<char> effectiveSpan = ProcessControlChars(line, out int postWriteChange, out bool lineTriggeredOff, out bool lineTriggeredBlankPost);
+
+            if (effectiveSpan.IsEmpty)
+            {
+                AppendBlankLine();
+
+                // Control-only lines apply indent changes without queuing post-write blanks.
+                if (postWriteChange != 0)
+                {
+                    Indents += postWriteChange;
+                }
+
+                continue;
+            }
+
+            if (StartsWithNoIndentChar(effectiveSpan) || !lineTriggeredOff)
+            {
+                DoPendingBlankLine();
+            }
+
+            string effectiveLine = effectiveSpan.Length == line.Length ? line : effectiveSpan.ToString();
+            AppendFormattedLine(effectiveLine);
+            DoPostWriteChanges(postWriteChange, lineTriggeredOff, lineTriggeredBlankPost);
+        }
+    }
+
+    private void AppendBlankLine()
+    {
+        pendingBlankLine = false;
+        lastLineWasBlank = true;
+        _ = stringBuilder.AppendLine();
+    }
+
+    private void AppendFormattedLine(string line)
+    {
+        if (string.IsNullOrWhiteSpace(line))
+        {
+            AppendBlankLine();
+            return;
+        }
+
+        lastLineWasBlank = false;
+        if (!StartsWithNoIndentChar(line))
+        {
+            _ = stringBuilder.Append(CurrentIndent);
+        }
+
+        _ = stringBuilder.AppendLine(line);
+    }
+
+    /// <summary>
+    /// If <see cref="NoIndentChar" /> is defined, checks if line starts with it.
+    /// </summary>
+    private bool StartsWithNoIndentChar(ReadOnlySpan<char> line)
+        => NoIndentChar != '\0' && !line.IsEmpty && line[0] == NoIndentChar;
+
+    private string ReplaceVariables(string input, IReadOnlyDictionary<string, string>? variables, int depth = 0)
+        => depth > MaxRecursionDepth || variableRegex is null || (DefaultVariables is null && variables is null)
+            ? input
+            : variableRegex.Replace(input, match =>
+            {
+                string varName = match.Groups["name"].Value;
+                return variables is not null && variables.TryGetValue(varName, out string? replacement) ? ReplaceVariables(replacement, variables, ++depth)
+                     : DefaultVariables is not null && DefaultVariables.TryGetValue(varName, out replacement) ? ReplaceVariables(replacement, variables, ++depth)
+                     : match.Value;
+            });
 
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     private void DoPostWriteChanges(int postWriteChange, bool lineTriggeredOff, bool lineTriggeredBlankPost)

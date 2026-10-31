@@ -1,4 +1,17 @@
 <Solution>
   <Project Path="Gori.CodeStringBuilder.Testing/Gori.CodeStringBuilder.Testing.csproj" Id="972c2220-790a-41d8-8ba1-220ca09de755" />
   <Project Path="Gori.CodeStringBuilder/Gori.CodeStringBuilder.csproj" />
+  <Properties Name="AutomaticVersions" Scope="PostLoad">
+    <Property Name="AdvancedSettingsExpanded" Value="True" />
+    <Property Name="AssemblyFileVersionSettings" Value="IncrementOnDemandWithResetOnIncrease.IncrementOnDemandWithResetOnIncrease.IncrementOnDemandWithResetOnIncrease.DateStamp" />
+    <Property Name="AssemblyInfoVersionType" Value="SettingsVersion" />
+    <Property Name="AssemblyVersionSettings" Value="IncrementOnDemandWithResetOnIncrease.IncrementOnDemandWithResetOnIncrease.IncrementOnDemandWithResetOnIncrease.None" />
+    <Property Name="InheritWinAppVersionFrom" Value="None" />
+    <Property Name="PrimaryVersionType" Value="AssemblyInfoVersionAttribute" />
+    <Property Name="ShouldCreateLogs" Value="True" />
+    <Property Name="UpdateAssemblyFileVersion" Value="True" />
+    <Property Name="UpdateAssemblyInfoVersion" Value="False" />
+    <Property Name="UpdateAssemblyVersion" Value="True" />
+    <Property Name="UpdatePackageVersion" Value="False" />
+  </Properties>
 </Solution>

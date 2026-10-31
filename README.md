@@ -45,18 +45,19 @@ var sb = CodeStringBuilder.CreateCSharpBuilder();
 
 ## Configuration properties
 
-| Property | Type | Default | Description |
-|---|---|---|---|
-| `IndentChar` | `char` | `' '` | Character used to build each indent level. |
-| `IndentSize` | `int` | `4` | Number of `IndentChar` characters per indent level. |
-| `IndentControl` | `IndentControl` | `Auto` | Default indentation mode for `WriteLine` calls. |
-| `DefaultVariables` | `IReadOnlyDictionary<string, string>?` | `null` | Default variable values used by write methods when a key is missing from per-call variables (or when per-call variables are omitted). |
-| `VariablePattern` | `string?` | `@"\$\{(?<name>[a-zA-Z0-9_]+)\}"` | Regex pattern for variable tokens. Must include a named capture group `name`. Set to `null` to disable variable replacement. |
-| `Indents` | `int` | `0` | Current indent depth. Clamped to zero if set negative. |
-| `NoIndentChar` | `char` | `'\0'` (off) | Lines starting with this character are written without indentation. Control chars at the end of the line are still processed. |
-| `ForceIndentOn` | `char` | `'\0'` (off) | A line whose only non-whitespace content is this character increases the indent level for the next line. |
-| `ForceIndentOff` | `char` | `'\0'` (off) | A line whose only non-whitespace content is this character decreases the indent level before writing. |
-| `ForceBlankLineAfterOff` | `bool` | `false` | When `ForceIndentOff` fires, a blank line is queued after the closing line. The blank is suppressed if the next line is already blank. |
+| Property                     | Type                                   | Default                           | Description                                                                                                                                                                       |
+| ---------------------------- | -------------------------------------- | --------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `IndentChar`                 | `char`                                 | `' '`                             | Character used to build each indent level.                                                                                                                                        |
+| `IndentSize`                 | `int`                                  | `4`                               | Number of `IndentChar` characters per indent level.                                                                                                                               |
+| `IndentControl`              | `IndentControl`                        | `Auto`                            | Default indentation mode for `WriteLine` calls.                                                                                                                                   |
+| `SuppressTerminatingNewline` | `bool`                                 | `true`                            | Remove exactly one terminal CRLF or LF after variable replacement in all writing modes. Set to `false` for previous `WriteLine` behaviour; `Write(builder)` always suppresses it. |
+| `DefaultVariables`           | `IReadOnlyDictionary<string, string>?` | `null`                            | Default variable values used by write methods when a key is missing from per-call variables (or when per-call variables are omitted).                                             |
+| `VariablePattern`            | `string?`                              | `@"\$\{(?<name>[a-zA-Z0-9_]+)\}"` | Regex pattern for variable tokens. Must include a named capture group `name`. Set to `null` to disable variable replacement.                                                      |
+| `Indents`                    | `int`                                  | `0`                               | Current indent depth. Clamped to zero if set negative.                                                                                                                            |
+| `NoIndentChar`               | `char`                                 | `'\0'` (off)                      | Lines starting with this character are written without indentation. Control chars at the end of the line are still processed.                                                     |
+| `ForceIndentOn`              | `char`                                 | `'\0'` (off)                      | A line whose only non-whitespace content is this character increases the indent level for the next line.                                                                          |
+| `ForceIndentOff`             | `char`                                 | `'\0'` (off)                      | A line whose only non-whitespace content is this character decreases the indent level before writing.                                                                             |
+| `ForceBlankLineAfterOff`     | `bool`                                 | `false`                           | When `ForceIndentOff` fires, a blank line is queued after the closing line. The blank is suppressed if the next line is already blank.                                            |
 
 ---
 
@@ -227,6 +228,43 @@ sb.WriteLineIf(() => condition, "optional line", IndentControl.BlankLineOnly);
 sb.WriteLineIf(() => condition, () => ExpensiveString(), IndentControl.BlankLineOnly);
 sb.WriteLineIf(() => condition, "Hi ${who}", new Dictionary<string, string> { ["who"] = "Tim" });
 ```
+
+### Terminating newlines
+
+By default, `WriteLine` removes exactly one terminal CRLF or LF after variable replacement
+and supplies its own line ending in every indentation mode, including `None`.
+For example, `"A\n"` produces one line, while `"A\n\n"` retains one intentional blank line.
+Empty/null input and a single newline still write one blank line. Internal newlines and
+trailing spaces are unchanged by suppression.
+
+This changes the previous behaviour for newline-terminated input. Set
+`SuppressTerminatingNewline = false` when constructing a builder to retain that behaviour.
+
+### `Write(builder)`
+
+Copies a snapshot of another builder using the destination's normal writing rules, without
+adding an extra blank line for the source's terminating newline, regardless of
+`SuppressTerminatingNewline`. Returns `this` for chaining.
+
+```csharp
+var extra = CodeStringBuilder.CreateCSharpBuilder();
+extra.WriteLine("__uncompressed_A = \"a\";")
+     .WriteLine("__uncompressed_B = \"b\";");
+
+var main = CodeStringBuilder.CreateCSharpBuilder();
+main.WriteLine("static Sample()")
+    .WriteLine("{")
+    .Write(extra)
+    .WriteLine("}");
+```
+
+Intentional blank lines are preserved. Pending blank-line requests (from `ForceBlankLine()`,
+`BlankLinePost`, or `ForceBlankLineAfterOff`) are carried over, not immediately emitted:
+subsequent writes apply the usual blank-line rules, including suppression before a closing
+brace. Opening-brace behaviour is unchanged.
+
+An empty source writes no text but still transfers any pending blank-line request.
+The source is unchanged; later additions to it do not update previously copied content.
 
 ### `Clear()`
 

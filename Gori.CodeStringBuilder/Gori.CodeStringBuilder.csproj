@@ -14,12 +14,18 @@
     <SymbolPackageFormat>snupkg</SymbolPackageFormat>
     <PackageOutputPath>..\..\LocalPackages</PackageOutputPath>
     <Title>CodeStringBuilder</Title>
-    <Version>1.1.2</Version>
     <EnforceCodeStyleInBuild>True</EnforceCodeStyleInBuild>
     <EnableNETAnalyzers>True</EnableNETAnalyzers>
     <Authors>Tim Koopman</Authors>
     <RepositoryUrl>https://github.com/tkoopman/Gori.CodeStringBuilder</RepositoryUrl>
     <PackageTags>ai-assisted-coding</PackageTags>
+    <FileVersion>1.2.0.26304</FileVersion>
+    <AssemblyVersion>1.2.0.0</AssemblyVersion>
+    <Version>$(AssemblyVersion)</Version>
+  </PropertyGroup>
+
+  <PropertyGroup Condition="'$(Configuration)|$(Platform)'=='Debug|AnyCPU'">
+    <Version>$(AssemblyVersion)-dev</Version>
   </PropertyGroup>
 
   <ItemGroup>
