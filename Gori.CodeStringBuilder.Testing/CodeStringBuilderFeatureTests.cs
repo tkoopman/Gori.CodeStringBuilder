@@ -295,6 +295,108 @@ public class CodeStringBuilderFeatureTests(ITestOutputHelper output)
         Assert.Equal("    dedented\r\n    next\r\n", result, ignoreLineEndingDifferences: true);
     }
 
+    [Theory]
+    [InlineData(IndentControl.Auto)]
+    [InlineData(IndentControl.FullAuto)]
+    public void IndentDecreasePre_ClearsForcedPendingBlank(IndentControl indentControl)
+    {
+        var sb = new CodeStringBuilder { IndentControl = indentControl, Indents = 1 };
+        _ = sb.WriteLine("first");
+        _ = sb.ForceBlankLine();
+        _ = sb.WriteLine($"second{CodeStringBuilder.IndentDecreasePre}");
+        _ = sb.WriteLine("third");
+
+        string result = sb.ToString();
+        output.WriteLine(result);
+
+        Assert.Equal("    first\nsecond\nthird\n", result, ignoreLineEndingDifferences: true);
+        Assert.Equal(0, sb.Indents);
+    }
+
+    [Theory]
+    [InlineData(IndentControl.Auto)]
+    [InlineData(IndentControl.FullAuto)]
+    public void IndentDecreasePre_ClearsBlankLinePostFromPreviousWrite(IndentControl indentControl)
+    {
+        var sb = new CodeStringBuilder { IndentControl = indentControl, Indents = 1 };
+        _ = sb.WriteLine($"first{CodeStringBuilder.BlankLinePost}");
+        _ = sb.WriteLine($"second{CodeStringBuilder.Decrease}{CodeStringBuilder.BlankLinePost}");
+        _ = sb.WriteLine("third");
+
+        string result = sb.ToString();
+        output.WriteLine(result);
+
+        Assert.Equal("    first\nsecond\n\nthird\n", result, ignoreLineEndingDifferences: true);
+        Assert.Equal(0, sb.Indents);
+    }
+
+    [Theory]
+    [InlineData(IndentControl.Auto)]
+    [InlineData(IndentControl.FullAuto)]
+    public void IndentDecreasePre_AndBlankLinePre_FollowControlCharacterOrder(IndentControl indentControl)
+    {
+        var sb = new CodeStringBuilder { IndentControl = indentControl, Indents = 2 };
+        _ = sb.WriteLine("first");
+        _ = sb.WriteLine($"second{CodeStringBuilder.IndentDecreasePre}{CodeStringBuilder.BlankLinePre}");
+        _ = sb.WriteLine($"third{CodeStringBuilder.BlankLinePre}{CodeStringBuilder.IndentDecreasePre}");
+
+        string result = sb.ToString();
+        output.WriteLine(result);
+
+        Assert.Equal("        first\n    second\n\nthird\n", result, ignoreLineEndingDifferences: true);
+        Assert.Equal(0, sb.Indents);
+    }
+
+    [Fact]
+    public void IndentDecreasePre_FullAuto_ClearsPendingBlankWithinMultilineWrite()
+    {
+        var sb = new CodeStringBuilder { IndentControl = IndentControl.FullAuto, Indents = 1 };
+        _ = sb.WriteLine($"first{CodeStringBuilder.BlankLinePost}\nsecond{CodeStringBuilder.IndentDecreasePre}\nthird");
+
+        string result = sb.ToString();
+        output.WriteLine(result);
+
+        Assert.Equal("    first\nsecond\nthird\n", result, ignoreLineEndingDifferences: true);
+        Assert.Equal(0, sb.Indents);
+    }
+
+    [Fact]
+    public void IndentDecreasePre_Auto_ClearsPendingBlankForMultilineWrite()
+    {
+        var sb = new CodeStringBuilder { IndentControl = IndentControl.Auto, Indents = 1 };
+        _ = sb.WriteLine("first");
+        _ = sb.ForceBlankLine();
+        _ = sb.WriteLine($"second\nthird{CodeStringBuilder.IndentDecreasePre}");
+
+        string result = sb.ToString();
+        output.WriteLine(result);
+
+        Assert.Equal("    first\nsecond\nthird\n", result, ignoreLineEndingDifferences: true);
+        Assert.Equal(0, sb.Indents);
+    }
+
+    [Theory]
+    [InlineData(IndentControl.Auto)]
+    [InlineData(IndentControl.FullAuto)]
+    public void IndentDecreasePre_ClearsBlankQueuedByForceIndentOff(IndentControl indentControl)
+    {
+        var sb = new CodeStringBuilder
+        {
+            IndentControl = indentControl,
+            Indents = 2,
+            ForceIndentOff = '}',
+            ForceBlankLineAfterOff = true,
+        };
+        _ = sb.WriteLine("}");
+        _ = sb.WriteLine($"next{CodeStringBuilder.IndentDecreasePre}");
+
+        string result = sb.ToString();
+        output.WriteLine(result);
+
+        Assert.Equal("    }\nnext\n", result, ignoreLineEndingDifferences: true);
+        Assert.Equal(0, sb.Indents);
+    }
+
     // -------------------------------------------------------------------------
     // ControlCharIncreasePost (Increase alias) – single-line Auto
     // -------------------------------------------------------------------------

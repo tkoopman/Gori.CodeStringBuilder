@@ -195,6 +195,111 @@ public class CSharpCodeBuilderTests(ITestOutputHelper output)
             ignoreLineEndingDifferences: true);
     }
 
+    [Theory]
+    [InlineData("}\nnext", 1, "    }\n    next\n    after\n")]
+    [InlineData("    }\n    next", 1, "    }\n    next\n    after\n")]
+    [InlineData("}\n    next", 2, "    }\n        next\n        after\n")]
+    [InlineData("}\nnext\n{", 2, "    }\n    next\n    {\n        after\n")]
+    [InlineData("\n}\nnext", 1, "\n    }\n    next\n    after\n")]
+    public void Auto_MultiLine_FirstLineIsForceIndentOff_DecreasesIndentBeforeWrite(
+        string snippet, int expectedIndents, string expected)
+    {
+        CodeStringBuilder sb = CreateAutoBuilder();
+        sb.Indents = 2;
+
+        _ = sb.WriteLine(snippet);
+        int indentsAfterSnippet = sb.Indents;
+        _ = sb.WriteLine("after");
+
+        output.WriteLine($"Indents after snippet: {indentsAfterSnippet}");
+        output.WriteLine(sb.ToString());
+
+        Assert.Equal(expectedIndents, indentsAfterSnippet);
+        Assert.Equal(expected, sb.ToString(), ignoreLineEndingDifferences: true);
+    }
+
+    [Fact]
+    public void Auto_MultiLine_FirstLineIsForceIndentOff_DoesNotInsertPendingBlankLine()
+    {
+        CodeStringBuilder sb = CreateAutoBuilder();
+        sb.Indents = 2;
+        _ = sb.WriteLine("previous");
+        _ = sb.ForceBlankLine();
+
+        _ = sb.WriteLine("}\nnext");
+
+        output.WriteLine(sb.ToString());
+
+        Assert.Equal("        previous\n    }\n    next\n", sb.ToString(), ignoreLineEndingDifferences: true);
+        Assert.Equal(1, sb.Indents);
+    }
+
+    [Theory]
+    [InlineData("    }\n    next", "}\nnext\n", 0)]
+    [InlineData("    }\n        next", "}\n    next\n", 1)]
+    [InlineData("    }\n#directive\n    next", "}\n#directive\nnext\n", 0)]
+    public void Auto_MultiLine_FirstLineIsForceIndentOff_AtBaseIndentBoundary(
+        string snippet, string expected, int expectedIndents)
+    {
+        CodeStringBuilder sb = CreateAutoBuilder();
+        sb.Indents = 1;
+
+        _ = sb.WriteLine(snippet);
+
+        output.WriteLine(sb.ToString());
+
+        Assert.Equal(expected, sb.ToString(), ignoreLineEndingDifferences: true);
+        Assert.Equal(expectedIndents, sb.Indents);
+    }
+
+    [Theory]
+    [InlineData("close }\nnext", 2, "        close }\n        next\n")]
+    [InlineData("#directive\n}\nnext", 2, "#directive\n        }\n        next\n")]
+    public void Auto_MultiLine_FirstLineForceIndentOff_RequiresStandaloneCharacter(
+        string snippet, int initialIndents, string expected)
+    {
+        CodeStringBuilder sb = CreateAutoBuilder();
+        sb.Indents = initialIndents;
+
+        _ = sb.WriteLine(snippet);
+
+        output.WriteLine(sb.ToString());
+
+        Assert.Equal(expected, sb.ToString(), ignoreLineEndingDifferences: true);
+        Assert.Equal(initialIndents, sb.Indents);
+    }
+
+    [Theory]
+    [InlineData("}\nnext", 0)]
+    [InlineData("    }\nnext", 1)]
+    [InlineData("    }\n   next", 1)]
+    [InlineData("    }\n#directive\nnext", 1)]
+    [InlineData("        first\n    second\n        third", 0)]
+    public void Auto_MultiLine_NegativeActualIndent_ThrowsBeforeWriting(string snippet, int initialIndents)
+    {
+        CodeStringBuilder sb = CreateAutoBuilder();
+        sb.Indents = initialIndents;
+
+        ArgumentException exception = Assert.Throws<ArgumentException>(() => sb.WriteLine(snippet));
+
+        output.WriteLine(exception.Message);
+        Assert.Contains("negative indentation", exception.Message);
+        Assert.Equal(string.Empty, sb.ToString());
+        Assert.Equal(initialIndents, sb.Indents);
+    }
+
+    [Fact]
+    public void Auto_MultiLine_CommonIndentAtZeroDepth_IsNormalized()
+    {
+        CodeStringBuilder sb = CreateAutoBuilder();
+
+        _ = sb.WriteLine("        first\n        second");
+
+        output.WriteLine(sb.ToString());
+        Assert.Equal("first\nsecond\n", sb.ToString(), ignoreLineEndingDifferences: true);
+        Assert.Equal(0, sb.Indents);
+    }
+
     [Fact]
     public void Auto_MultiLine_LastLineIsForceIndentOn_NextWriteIsIndented()
     {

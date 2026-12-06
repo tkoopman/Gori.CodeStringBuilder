@@ -39,7 +39,8 @@ public class CodeStringBuilder
     public const char IndentIncreasePost = '\x02';
 
     /// <summary>
-    /// If this char is seen at end of a line it will decrease the indent depth, including for this line.
+    /// If this char is seen at end of a line it will decrease the indent depth, including for this line,
+    /// and clear any pending forced blank line.
     /// </summary>
     /// <inheritdoc cref="IndentIncreasePre"/>
     public const char IndentDecreasePre = '\x03';
@@ -167,10 +168,13 @@ public class CodeStringBuilder
     public char ForceIndentOn { get; init; }
 
     /// <summary>
-    /// If line ends with this char and only other characters are whitespace, will auto decrease indent depth before writing.
+    /// Gets the char that, when alone on a line apart from whitespace, decreases indent depth before writing.
     /// Default: '\0' which disables this feature.
     /// </summary>
-    /// <inheritdoc cref="ForceIndentOn"/>
+    /// <remarks>
+    /// In FullAuto mode, checked on every line. In Auto mode, checked on the last line and,
+    /// for multiline writes, on the first content line. Not used in None or BlankLineOnly mode.
+    /// </remarks>
     public char ForceIndentOff { get; init; }
 
     /// <summary>
@@ -587,7 +591,7 @@ public class CodeStringBuilder
 
         if (hasMultipleLines)
         {
-            WriteAutoMultipleContentLines(lines, postWriteChange, triggeredBlankPost);
+            WriteAutoMultipleContentLines(lines, firstContentLine, postWriteChange, triggeredBlankPost);
         }
         else
         {
@@ -616,7 +620,7 @@ public class CodeStringBuilder
     /// <summary>
     /// Writes an already-formatted snippet and tracks the indent difference between its eligible endpoints.
     /// </summary>
-    private void WriteAutoMultipleContentLines(string[] lines, int postWriteChange, bool triggeredBlankPost)
+    private void WriteAutoMultipleContentLines(string[] lines, int firstContentLine, int postWriteChange, bool triggeredBlankPost)
     {
         int baseIndents = 0;
 
@@ -645,23 +649,42 @@ public class CodeStringBuilder
             }
         }
 
+        bool firstLineTriggersOff = IsStandaloneCharacter(lines[firstContentLine], ForceIndentOff);
         bool lastLineTriggersOn = IsStandaloneCharacter(lastEligibleLine, ForceIndentOn);
         bool lastLineTriggersOff = IsStandaloneCharacter(lastEligibleLine, ForceIndentOff);
 
-        if (baseIndents > 0)
+        int startingIndents = Indents - (firstLineTriggersOff ? 1 : 0);
+        if (startingIndents < 0)
         {
-            if (baseIndents > Indents)
-            {
-                throw new ArgumentException($"Indents ({baseIndents}) on first line exceed current indent depth");
-            }
-
-            Indents -= baseIndents;
+            throw new ArgumentException("The first content line would have negative indentation.");
         }
+
+        int excessIndents = baseIndents > startingIndents ? baseIndents - startingIndents : 0;
+        int prefixLength = excessIndents * IndentSize;
+        if (prefixLength > 0)
+        {
+            foreach (string line in lines)
+            {
+                if (!string.IsNullOrWhiteSpace(line) && !StartsWithNoIndentChar(line))
+                {
+                    for (int i = 0; i < prefixLength; i++)
+                    {
+                        if (i >= line.Length || line[i] != IndentChar)
+                        {
+                            throw new ArgumentException("A line would have negative indentation after normalizing the snippet.");
+                        }
+                    }
+                }
+            }
+        }
+
+        Indents = startingIndents - baseIndents + excessIndents;
+        lastLineIndents -= excessIndents;
 
         if (pendingBlankLine)
         {
             ReadOnlySpan<char> firstLine = lines[0];
-            if (!firstLine.IsWhiteSpace())
+            if (!firstLine.IsWhiteSpace() && !(firstContentLine == 0 && firstLineTriggersOff))
             {
                 DoPendingBlankLine();
             }
@@ -669,7 +692,13 @@ public class CodeStringBuilder
 
         foreach (string line in lines)
         {
-            AppendFormattedLine(line);
+            string effectiveLine = line;
+            if (prefixLength > 0 && !string.IsNullOrWhiteSpace(line) && !StartsWithNoIndentChar(line))
+            {
+                effectiveLine = line[prefixLength..];
+            }
+
+            AppendFormattedLine(effectiveLine);
         }
 
         DoPostWriteChanges(postWriteChange + lastLineIndents + (lastLineTriggersOn ? 1 : 0), lastLineTriggersOff, triggeredBlankPost);
@@ -850,6 +879,7 @@ public class CodeStringBuilder
 
                 case IndentDecreasePre:
                     Indents--;
+                    pendingBlankLine = false;
                     break;
 
                 case IndentIncreasePost:

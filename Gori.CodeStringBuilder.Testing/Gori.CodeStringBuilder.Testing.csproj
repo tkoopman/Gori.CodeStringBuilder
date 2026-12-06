@@ -5,7 +5,7 @@
     <ImplicitUsings>enable</ImplicitUsings>
     <Nullable>enable</Nullable>
     <IsPackable>false</IsPackable>
-    <FileVersion>1.0.0.26304</FileVersion>
+    <FileVersion>1.0.0.26340</FileVersion>
   </PropertyGroup>
 
   <ItemGroup>

@@ -89,7 +89,9 @@ so indent changes are visible within the same write call.
 
 **`Auto`** preserves leading whitespace as given and treats each write as already correctly formatted relative to itself. 
 Control chars are processed on the last line only. 
-For multi-line writes the indent delta between the first and last eligible line is applied after writing,
+For multi-line writes, a standalone `ForceIndentOff` on the first content line decreases the starting indent before writing.
+Common leading indentation is normalized; if an eligible line would then have negative indentation, the write throws an exception.
+The indent delta between the first and last eligible line is then applied after writing,
 so the builder tracks where the snippet leaves off.
 For single-line writes any whitespace at the start of the line is assumed to be intentional, and is added on top of current indents. 
 
@@ -104,7 +106,7 @@ They are consumed (removed from output) during processing.
 |---|---|---|
 | `IndentIncreasePre` | `\x01` | Increase indent before writing this line |
 | `IndentIncreasePost` | `\x02` | Increase indent after writing this line (`Increase` is an alias) |
-| `IndentDecreasePre` | `\x03` | Decrease indent before writing this line (`Decrease` is an alias) |
+| `IndentDecreasePre` | `\x03` | Decrease indent before writing this line and clear a pending blank line (`Decrease` is an alias) |
 | `IndentDecreasePost` | `\x04` | Decrease indent after writing this line |
 | `BlankLinePre` | `\x1D` | Insert a blank line before this line if one does not already exist |
 | `BlankLinePost` | `\x1E` | Queue a blank line after this line |
